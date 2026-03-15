@@ -1,15 +1,46 @@
 import pandas as pd
 import numpy as np
+from os import getenv
+from dotenv import load_dotenv
+from mssql_python import connect
 from sklearn.model_selection import train_test_split
 from sklearn.impute import SimpleImputer
 from sklearn.ensemble import RandomForestRegressor, ExtraTreesRegressor, VotingRegressor
 from sklearn.metrics import mean_absolute_error, r2_score
 
 # --------------------------
-# Load data
+# Load data from SQL
 # --------------------------
-train_df = pd.read_csv("training_data.csv")
-test_df = pd.read_csv("test_data.csv")
+load_dotenv()
+
+conn = connect(getenv("SQL_CONNECTION_STRING"))
+
+train_query = """
+SELECT
+    Size,
+    Cartons,
+    MinSKUs,
+    TeamSize,
+    HasAddon_Cartons,
+    HasAddon_Weight,
+    HasAddon_SKU,
+    LinearTime
+FROM dbo.uv_ContainerSummary_Training
+WHERE LinearTime IS NOT NULL
+"""
+
+test_query = """
+SELECT
+    ScenarioID,
+    ContainerFT,
+    SKU,
+    CTNS
+FROM dbo.TestData
+ORDER BY ScenarioID
+"""
+
+train_df = pd.read_sql_query(train_query, conn)
+test_df = pd.read_sql_query(test_query, conn)
 
 print("Training data shape:", train_df.shape)
 print("Test data shape:", test_df.shape)
@@ -64,7 +95,6 @@ feature_cols = [
 
 X = train_df[feature_cols].copy()
 y = train_df["LinearTime"].copy()
-
 X_test = test_df[feature_cols].copy()
 
 # --------------------------
@@ -130,22 +160,25 @@ ensemble.fit(X_imputed, y)
 test_df["Predicted_LinearTime"] = ensemble.predict(X_test_imputed)
 
 # --------------------------
-# Save results
+# Save predictions
 # --------------------------
 output_cols = ["ScenarioID", "ContainerFT", "SKU", "CTNS", "Predicted_LinearTime"]
 test_df[output_cols].to_csv("advanced_predictions.csv", index=False)
 
 print("\nSaved file: advanced_predictions.csv")
 print(test_df[output_cols])
-# Feature importance
-import pandas as pd
 
+# --------------------------
+# Feature importance
+# --------------------------
 feature_importance = pd.DataFrame({
     "Feature": X.columns,
-  "Importance": model.estimators_[0].feature_importances_
+    "Importance": ensemble.estimators_[0].feature_importances_
 }).sort_values(by="Importance", ascending=False)
 
 print("\nFeature Importance:")
 print(feature_importance)
 
 feature_importance.to_csv("feature_importance.csv", index=False)
+
+conn.close()
